@@ -16,7 +16,7 @@
 
 ---
 
-> `@three-ws/autopilot-mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server that gives an AI agent **its own execution control plane** over stdio. The agent configures the boundaries it is allowed to act within, capability scopes, a daily SOL spend ceiling, auto-execute and confirmation policy, then drives the full **propose → review → execute → undo** loop. No human in the loop, but every boundary is **enforced server-side**: an out-of-scope or over-budget action is denied, never executed.
+> A [Model Context Protocol](https://modelcontextprotocol.io) server that gives an AI agent **its own execution control plane** over stdio. The agent configures the boundaries it is allowed to act within — capability scopes, a daily SOL spend ceiling, auto-execute and confirmation policy — then drives the full **propose → review → execute → undo** loop. No human in the loop, but every boundary is **enforced server-side**: an out-of-scope or over-budget action is denied, never executed.
 
 This is the keystone of the autonomous-agent story. Autopilot config and execution used to live only behind the three.ws UI/API; this server exposes them so an agent can manage its own guardrails and act within them.
 
@@ -78,7 +78,7 @@ Every autopilot endpoint is **owner-only**, so this server is authenticated. Set
 | `list_proposals`          | read-only        | The proposal queue — ids, kinds, rationales, params, status, cited sources. Filter by status.                       |
 | `dryrun_proposal`         | read-only        | Preview what executing a proposal *would* do (scope / cap / balance checks), without taking any action.             |
 | `adjust_proposal`         | write · idempotent | Edit a pending proposal's params before executing (tune a threshold, amount, cadence). Validated server-side.       |
-| `execute_proposal`        | **write · destructive** | Take the real action. ⚠️ A `wallet_transfer` or `trade` moves real funds on mainnet, irreversible. needs `confirm:true`. Never sends or sells $THREE. |
+| `execute_proposal`        | **write · destructive** | Take the real action. ⚠️ A `wallet_transfer` moves real SOL on mainnet, irreversible — needs `confirm:true`. Never sends $THREE. |
 | `dismiss_proposal`        | write            | Drop a pending proposal; records a feedback memory so the agent stops proposing it.                                 |
 | `undo_action`             | write            | Reverse a reversible execution (delete the alert rule / briefing); records a feedback memory. SOL transfers can't be undone. |
 | `list_autopilot_activity` | read-only        | The append-only signed receipts log — every autonomous action, its outcome, provenance, and signature.             |
@@ -91,11 +91,11 @@ The five read tools reflect live state (proposals, receipts, trust move between 
 Every tool takes **`agentId`** (the UUID of an agent you own) except `list_autopilot_activity`, where it is optional (omit to aggregate across all your agents).
 
 - **`get_autopilot_config`** / **`compute_trust`** / **`generate_proposals`** — `agentId`.
-- **`set_autopilot_config`**: `agentId`, plus any of: `enabled` (bool), `scopes` (`{ create_alert?, briefing?, wallet_transfer?, trade? }`), `autoExecute` (`{ create_alert?, briefing? }`), `dailySpendSol` (number, SOL; 0 disables spending), `requireConfirm` (bool).
+- **`set_autopilot_config`** — `agentId`, plus any of: `enabled` (bool), `scopes` (`{ create_alert?, briefing?, wallet_transfer? }`), `autoExecute` (`{ create_alert?, briefing? }`), `dailySpendSol` (number, SOL; 0 disables spending), `requireConfirm` (bool).
 - **`list_proposals`** — `agentId`, `status` (`pending` | `executed` | `dismissed` | `undone` | `failed`), `limit` (1–200).
 - **`dryrun_proposal`** / **`dismiss_proposal`** / **`undo_action`** — `agentId`, `proposalId`.
 - **`adjust_proposal`** — `agentId`, `proposalId`, `params` (full replacement params for the proposal's kind).
-- **`execute_proposal`**: `agentId`, `proposalId`, `confirm` (bool, required for an irreversible SOL transfer or trade when confirmation is on).
+- **`execute_proposal`** — `agentId`, `proposalId`, `confirm` (bool — required for an irreversible SOL transfer).
 - **`list_autopilot_activity`** — `agentId` (optional), `limit` (1–200), `cursor` (from a prior `next_cursor`).
 
 ## The loop
@@ -104,7 +104,7 @@ Every tool takes **`agentId`** (the UUID of an agent you own) except `list_autop
 // 1. Grant the agent a reversible capability
 // set_autopilot_config
 > { "agentId": "…", "enabled": true, "scopes": { "create_alert": true } }
-{ "ok": true, "config": { "enabled": true, "scopes": { "create_alert": true, "briefing": false, "wallet_transfer": false, "trade": false }, "daily_spend_sol": 0, "require_confirm": true } }
+{ "ok": true, "config": { "enabled": true, "scopes": { "create_alert": true, "briefing": false, "wallet_transfer": false }, "daily_spend_sol": 0, "require_confirm": true } }
 
 // 2. Let the agent propose actions from its memory
 // generate_proposals
@@ -130,11 +130,11 @@ Every tool takes **`agentId`** (the UUID of an agent you own) except `list_autop
 { "ok": true, "proposal": { "status": "undone" } }
 ```
 
-Spending real SOL requires the owner to have granted `scopes.wallet_transfer`, set a positive `dailySpendSol`, and (unless pre-authorized) `execute_proposal` must be re-issued with `confirm:true`. All three are checked server-side. A `trade` proposal (a buy with SOL or a sell of a non-$THREE token) needs `scopes.trade` and runs the same wallet guards as the wallet hub. Buys count against `dailySpendSol`. The agent spends SOL only, it never sells or sends $THREE; a $THREE sell is refused at proposal validation.
+Spending real SOL requires the owner to have granted `scopes.wallet_transfer`, set a positive `dailySpendSol`, and (unless pre-authorized) `execute_proposal` must be re-issued with `confirm:true`. All three are checked server-side. The agent spends SOL only — it never sells or sends $THREE.
 
 ## Requirements
 
-- **Node.js 22.20 or later on the 22 line, or 24.5 or later** (the `engines` field of `package.json`).
+- **Node.js >= 20.**
 - A three.ws credential (`THREE_WS_API_KEY`) for the agent owner.
 - Network access to `https://three.ws` (or your own `THREE_WS_BASE`).
 
@@ -145,36 +145,6 @@ Spending real SOL requires the owner to have granted `scopes.wallet_transfer`, s
 | `THREE_WS_API_KEY`    | **yes**  | —                  | three.ws API key (`sk_live_…`) or OAuth access token. Secret. Can move real SOL. |
 | `THREE_WS_BASE`       | no       | `https://three.ws` | Override only when self-hosting or targeting a preview.          |
 | `THREE_WS_TIMEOUT_MS` | no       | `60000`            | Per-request timeout (generation runs a server-side LLM pass).    |
-
-## FAQ
-
-### How do I add autopilot-mcp to Claude Code, Claude Desktop or Cursor?
-
-For Claude Code run `THREE_WS_API_KEY=sk_live_… claude mcp add autopilot -- npx -y @three-ws/autopilot-mcp`. For Claude Desktop or Cursor add an `mcpServers` entry with command `npx`, args `["-y", "@three-ws/autopilot-mcp"]` and your key under `env`. This server needs a credential before any tool will run.
-
-### Does it need an API key, and what can the key do?
-
-Yes. Set `THREE_WS_API_KEY` to the agent owner's three.ws API key or OAuth access token (`THREE_WS_TOKEN` and `THREE_WS_BEARER` also work). It is sent as a bearer token, it only reaches agents that user owns, and because it can authorize `execute_proposal` you should store it like a password.
-
-### Can the agent spend my SOL without asking?
-
-Only inside limits you set. Moving SOL needs `scopes.wallet_transfer` granted, a positive `dailySpendSol`, and (unless pre-authorized) `confirm: true` on the call. An out-of-scope, over-budget or unconfirmed action is denied by the three.ws backend, not executed. Use `dryrun_proposal` first to see which checks would block it.
-
-### Can the agent sell or send $THREE?
-
-No. The agent spends native SOL and may buy, hold or burn $THREE, but it never sells or sends it, and a $THREE sell is refused when the proposal is validated.
-
-### Which actions can I undo?
-
-`undo_action` reverses reversible executions such as a created alert rule or briefing, and records a feedback memory so the agent stops proposing it. A SOL transfer cannot be undone once it executes.
-
-### What does "No three.ws credential configured" mean?
-
-The server has no key in its environment, so it refused to call the API instead of sending an unauthenticated request. Set `THREE_WS_API_KEY` in the `env` block of your MCP client config (or in your shell for `npx`) and restart the client.
-
-### What is the difference between generate_proposals and execute_proposal?
-
-`generate_proposals` only creates candidate actions from the agent's memories and reflections, each citing its sources, and takes no action. `execute_proposal` carries one out for real. The usual loop is `generate_proposals`, `list_proposals`, `dryrun_proposal`, then `execute_proposal`, with `undo_action` available afterwards for reversible kinds.
 
 ## Links
 
@@ -191,3 +161,42 @@ The server has no key in its environment, so it refused to call the API instead 
     <a href="https://three.ws">Website</a> · <a href="https://three.ws/changelog">Changelog</a> · <a href="https://github.com/nirholas/three.ws">GitHub</a>
   </sub>
 </p>
+
+<!-- three.ws:growth -->
+## Support the project
+
+If autopilot-mcp saves you time, **[star it on GitHub](https://github.com/nirholas/autopilot-mcp)**. Stars are how other developers and AI agents find the repositories worth trusting, and they cost you one click.
+
+Know someone who would use it? [Post on X](https://twitter.com/intent/tweet?text=autopilot-mcp%3A%20An%20AI%20agent's%20own%20autonomous-execution%20control%20plane%20over%20MCP%3A%20set%20autopilot%20scopes%2C%20a%20daily%20SOL&url=https%3A%2F%2Fgithub.com%2Fnirholas%2Fautopilot-mcp) · [Share on Bluesky](https://bsky.app/intent/compose?text=autopilot-mcp%3A%20An%20AI%20agent's%20own%20autonomous-execution%20control%20plane%20over%20MCP%3A%20set%20autopilot%20scopes%2C%20a%20daily%20SOL%20https%3A%2F%2Fgithub.com%2Fnirholas%2Fautopilot-mcp) · [Share on LinkedIn](https://www.linkedin.com/sharing/share-offsite/?url=https%3A%2F%2Fgithub.com%2Fnirholas%2Fautopilot-mcp) · [Submit to Hacker News](https://news.ycombinator.com/submitlink?u=https%3A%2F%2Fgithub.com%2Fnirholas%2Fautopilot-mcp&t=autopilot-mcp%3A%20An%20AI%20agent's%20own%20autonomous-execution%20control%20plane%20over%20MCP%3A%20set%20autopilot%20scopes%2C%20a%20daily%20SOL) · [Share on Reddit](https://www.reddit.com/submit?url=https%3A%2F%2Fgithub.com%2Fnirholas%2Fautopilot-mcp&title=autopilot-mcp%3A%20An%20AI%20agent's%20own%20autonomous-execution%20control%20plane%20over%20MCP%3A%20set%20autopilot%20scopes%2C%20a%20daily%20SOL)
+
+## Built for AI agents too
+
+Coding agents and LLM tooling can read this repo directly: [AGENTS.md](./AGENTS.md), [llms.txt](./llms.txt), [llms-full.txt](./llms-full.txt). Point an agent at `https://github.com/nirholas/autopilot-mcp` and it has the context it needs.
+
+## More from the same author
+
+- [All repositories by nirholas](https://github.com/nirholas/nirholas#readme): the full catalog, grouped by topic
+- [three.ws](https://three.ws): the platform for 3D AI agents with Solana wallets, a skill marketplace and x402 payments
+- Questions or ideas: [open an issue](https://github.com/nirholas/autopilot-mcp/issues) or [start a discussion](https://github.com/nirholas/autopilot-mcp/discussions)
+
+## Contributors
+
+[![Contributors](https://contrib.rocks/image?repo=nirholas/autopilot-mcp)](https://github.com/nirholas/autopilot-mcp/graphs/contributors)
+
+## Star history
+
+[![Star History Chart](https://api.star-history.com/svg?repos=nirholas/autopilot-mcp&type=Date)](https://www.star-history.com/#nirholas/autopilot-mcp&Date)
+
+<!-- /three.ws:growth -->
+
+<!-- three.ws:ecosystem -->
+## Part of three.ws
+
+[three.ws](https://three.ws) is a platform for 3D AI agents with Solana wallets: avatars, a skill marketplace, x402 payments and more than seventy MCP servers. `@three-ws/autopilot-mcp` is one package from it.
+
+- Documentation site: https://nirholas.github.io/autopilot-mcp/
+- npm: https://www.npmjs.com/package/@three-ws/autopilot-mcp
+- Canonical source: https://github.com/nirholas/three.ws (this repository is a generated mirror of `packages/autopilot-mcp`)
+- Agent-readable summary: [llms.txt](./llms.txt) and [AGENTS.md](./AGENTS.md)
+- Issues and ideas: https://github.com/nirholas/autopilot-mcp/issues
+<!-- /three.ws:ecosystem -->
